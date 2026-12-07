@@ -13,6 +13,8 @@ branches, tags, files and the repository tree; commits, commit statuses,
 pipelines and CI/CD variables. `call` and `getAll` reach every other
 endpoint, `graphql` the GraphQL API.
 
+This deck is part of [Deckyard](https://github.com/deckyard), community decks for [Jennifer](https://jennifer-lang.dev/).
+
 **[Documentation](https://deckyard.github.io/deck-gitlab/)**
 
 ## Install

@@ -105,7 +105,7 @@ export def const STATUS_STATES as list of string init [
  * @field token {string} the token; "" for anonymous reads
  * @field authHeader {string} the header that carries it: `PRIVATE-TOKEN`,
  *   `Authorization` (OAuth, as `Bearer`) or `JOB-TOKEN`
- * @field tls {http.TlsOptions} certificate checking
+ * @field tls {net.TLSOptions} certificate checking
  * @field timeoutMs {int} the idle timeout of each request; 0 for 30 s
  * @field retries {int} retries of a GET answered 429 or 5xx
  * @field allowPlainHttp {bool} whether the token may go over plain `http` to
@@ -115,7 +115,7 @@ export def struct Client {
     url as string,
     token as string,
     authHeader as string,
-    tls as http.TlsOptions,
+    tls as net.TLSOptions,
     timeoutMs as int,
     retries as int,
     allowPlainHttp as bool
@@ -1093,7 +1093,7 @@ func exchange(c as Client, method as string, path as string, body as string) {
         $headers["Content-Type"] = "application/json";
     }
     def o as http.Options;
-    $o.tls = $c.tls;
+    $o.tlsOptions = $c.tls;
     $o.timeoutMs = $c.timeoutMs;
     def reads as bool init $verb == "GET" or $verb == "HEAD";
     if ($reads) {
@@ -4399,17 +4399,14 @@ func items(v as json.Value, ptr as string) {
 # httpOptions is the http.Options a positional timeout, body cap and TLS
 # setting stand for: a timeout of 0 means no idle timeout, as it did for the
 # positional calls.
-func httpOptions(timeoutMs as int, maxBytes as int, tls as http.TlsOptions) {
+func httpOptions(timeoutMs as int, maxBytes as int, tls as net.TLSOptions) {
     def o as http.Options;
     $o.timeoutMs = $timeoutMs;
     if ($timeoutMs == 0) {
         $o.timeoutMs = math.MAX_INT;
     }
     $o.maxBytes = $maxBytes;
-    def t as net.TLSOptions;
-    $t.skipVerify = $tls.skipVerify;
-    $t.caCert = $tls.caCert;
-    $o.tlsOptions = $t;
+    $o.tlsOptions = $tls;
     return $o;
 }
 

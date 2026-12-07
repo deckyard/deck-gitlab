@@ -56,7 +56,7 @@ A connection to one GitLab instance.
 | `url as string` | `https://host` or `https://host/path`, without `/api/v4` |
 | `token as string` | the token; "" for anonymous reads |
 | `authHeader as string` | the header that carries it: `PRIVATE-TOKEN`, `Authorization` (OAuth, as `Bearer`) or `JOB-TOKEN` |
-| `tls as http.TlsOptions` | certificate checking |
+| `tls as net.TLSOptions` | certificate checking |
 | `timeoutMs as int` | the idle timeout of each request; 0 for 30 s |
 | `retries as int` | retries of a GET answered 429 or 5xx |
 | `allowPlainHttp as bool` | whether the token may go over plain `http` to another machine (it then crosses the network in clear) |
