@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * White-box tests for gitlab: jennifer test src/gitlab_test.j
@@ -1592,7 +1592,7 @@ func testPlainHttpOnlyToThisMachine() {
     }
 }
 
-# withPlainHttp reaches REST and GraphQL: graphql.j from 0.27.0 refuses an
+# withPlainHttp reaches REST and GraphQL: graphql.j refuses an
 # Authorization header over plain http unless its client allows it, so the
 # deck does. `.invalid` never resolves, so each request ends in a DNS
 # failure (kind "net"), not in a refusal (kind "gitlab").
@@ -1611,5 +1611,16 @@ func testPlainHttpWhenAllowed() {
         } catch (e) {
             testing.assertEqual($e.kind, "net");
         }
+    }
+}
+
+# A reply past the JSON decoder's nesting cap is kind "limit", passed on
+# unchanged, not rewrapped as a GitlabError.
+func testDecoderLimitPassesOn() {
+    try {
+        decoded(strings.replicate("[", 100000), "GET /x");
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
     }
 }

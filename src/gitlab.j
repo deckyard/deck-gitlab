@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -20,7 +20,8 @@
  * Every failure is a `GitlabError` (kind `"gitlab"`) carrying the HTTP
  * `status` the instance answered, except that a listing past `MAX_PAGES`
  * pages or a reply over its size cap is kind `"limit"`, a deadline is kind
- * `"timeout"`, a cancelled task stays `"cancelled"`, and a network failure
+ * `"timeout"`, a peer closing mid-reply is `"closed"`, a cancelled task stays
+ * `"cancelled"`, and a network failure
  * (refused, reset, unreachable, DNS, TLS) is a `net.NetError` of kind
  * `"net"`, passed on unchanged.
  *
@@ -758,7 +759,7 @@ func baseUrl(address as string) {
  *   def c as gitlab.Client init gitlab.client("gitlab.com");
  *   $c = gitlab.withPlainHttp(gitlab.client("http://gitlab.lan"));
  */
-export func client(address as string) {
+export func client(address as string) as Client {
     def c as Client;
     $c.url = baseUrl($address);
     $c.authHeader = "PRIVATE-TOKEN";
@@ -788,7 +789,7 @@ func checkToken(token as string) {
  * @throws {GitlabError} kind `"gitlab"` when the token is empty or holds
  *   spaces or control characters
  */
-export func withToken(c as Client, token as string) {
+export func withToken(c as Client, token as string) as Client {
     $c.token = checkToken($token);
     $c.authHeader = "PRIVATE-TOKEN";
     return $c;
@@ -803,7 +804,7 @@ export func withToken(c as Client, token as string) {
  * @return {Client} the changed copy
  * @throws {GitlabError} kind `"gitlab"` as `withToken`
  */
-export func withBearer(c as Client, token as string) {
+export func withBearer(c as Client, token as string) as Client {
     $c.token = checkToken($token);
     $c.authHeader = "Authorization";
     return $c;
@@ -819,7 +820,7 @@ export func withBearer(c as Client, token as string) {
  * @return {Client} the changed copy
  * @throws {GitlabError} kind `"gitlab"` as `withToken`
  */
-export func withJobToken(c as Client, token as string) {
+export func withJobToken(c as Client, token as string) as Client {
     $c.token = checkToken($token);
     $c.authHeader = "JOB-TOKEN";
     return $c;
@@ -833,7 +834,7 @@ export func withJobToken(c as Client, token as string) {
  * @param pem {bytes} the certificate
  * @return {Client} the changed copy
  */
-export func withCaCert(c as Client, pem as bytes) {
+export func withCaCert(c as Client, pem as bytes) as Client {
     $c.tls.caCert = $pem;
     $c.tls.skipVerify = false;
     return $c;
@@ -846,7 +847,7 @@ export func withCaCert(c as Client, pem as bytes) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withInsecure(c as Client) {
+export func withInsecure(c as Client) as Client {
     $c.tls.skipVerify = true;
     return $c;
 }
@@ -860,7 +861,7 @@ export func withInsecure(c as Client) {
  * @example
  *   def c as gitlab.Client init gitlab.withPlainHttp(gitlab.client("http://gitlab.lan"));
  */
-export func withPlainHttp(c as Client) {
+export func withPlainHttp(c as Client) as Client {
     $c.allowPlainHttp = true;
     return $c;
 }
@@ -891,7 +892,7 @@ func checkPlain(c as Client) {
  * @return {Client} the changed copy
  * @throws {GitlabError} kind `"gitlab"` for a negative value
  */
-export func withTimeout(c as Client, ms as int) {
+export func withTimeout(c as Client, ms as int) as Client {
     if ($ms < 0) {
         fail("a timeout is 0 or more milliseconds");
     }
@@ -908,7 +909,7 @@ export func withTimeout(c as Client, ms as int) {
  * @return {Client} the changed copy
  * @throws {GitlabError} kind `"gitlab"` for a negative count
  */
-export func withRetries(c as Client, n as int) {
+export func withRetries(c as Client, n as int) as Client {
     if ($n < 0) {
         fail("a retry count is 0 or more");
     }
@@ -1264,6 +1265,10 @@ func decoded(body as string, what as string) {
     try {
         return json.decode($body);
     } catch (e) {
+        # a decoder cap (nesting, nodes) is kind "limit": passed on unchanged
+        if ($e.kind == "limit") {
+            throw $e;
+        }
         fail($what + ": the reply is not JSON");
     }
     return json.decode("null");
@@ -1285,7 +1290,7 @@ func decoded(body as string, what as string) {
  * @example
  *   def labels as json.Value init gitlab.call($c, "GET", "/projects/42/labels", "");
  */
-export func call(c as Client, method as string, path as string, body as string) {
+export func call(c as Client, method as string, path as string, body as string) as json.Value {
     # HEAD stays internal (writeFile's existence check): it has no JSON reply
     if (not lists.contains(["GET", "POST", "PUT", "PATCH", "DELETE"], strings.upper($method))) {
         fail("unsupported method " + shown($method));
@@ -1366,7 +1371,7 @@ func nextPage(c as Client, r as http.Response, path as string, sep as string) {
  *   list, or when the next page lies elsewhere
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func getAll(c as Client, path as string) {
+export func getAll(c as Client, path as string) as list of json.Value {
     def out as list of json.Value init [];
     def sep as string init "?";
     if (strings.contains($path, "?")) {
@@ -1418,7 +1423,7 @@ export func getAll(c as Client, path as string) {
  *   def r as json.Value init gitlab.graphql($c, '{ currentUser { username } }', json.map());
  *   io.printf("%s\n", json.asString($r, "/data/currentUser/username"));
  */
-export func graphql(c as Client, query as string, variables as json.Value) {
+export func graphql(c as Client, query as string, variables as json.Value) as json.Value {
     if (strings.trim($query) == "") {
         fail("a GraphQL query is not empty");
     }
@@ -1496,7 +1501,7 @@ func bodyOf(fields as map of string to string, flags as map of string to bool) {
  * @return {string} e.g. `19.5.5`
  * @throws {GitlabError} kind `"gitlab"` without a token (HTTP 401), or as `call`
  */
-export func version(c as Client) {
+export func version(c as Client) as string {
     return field(call($c, "GET", "/version", ""), "/version");
 }
 
@@ -1527,7 +1532,7 @@ func userFrom(d as json.Value, p as string) {
  * @throws {GitlabError} kind `"gitlab"` without a valid token (HTTP 401), or as
  *   `call`
  */
-export func currentUser(c as Client) {
+export func currentUser(c as Client) as User {
     return userFrom(call($c, "GET", "/user", ""), "");
 }
 
@@ -1540,7 +1545,7 @@ export func currentUser(c as Client) {
  * @throws {GitlabError} kind `"gitlab"` on a bad name, when there is no such
  *   user (status 0), or as `call`
  */
-export func user(c as Client, username as string) {
+export func user(c as Client, username as string) as User {
     def d as json.Value init call(
         $c,
         "GET",
@@ -1619,7 +1624,7 @@ func projectsAt(c as Client, path as string) {
  * @throws {GitlabError} kind `"gitlab"` when it does not exist or is hidden from
  *   the token (HTTP 404), or as `call`
  */
-export func project(c as Client, project as string) {
+export func project(c as Client, project as string) as Project {
     return projectFrom(call($c, "GET", projectPath($project), ""));
 }
 
@@ -1631,7 +1636,7 @@ export func project(c as Client, project as string) {
  * @return {list of Project} the projects
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func userProjects(c as Client, username as string) {
+export func userProjects(c as Client, username as string) as list of Project {
     return projectsAt($c, "/users/" + checkUser($username) + "/projects");
 }
 
@@ -1644,7 +1649,10 @@ export func userProjects(c as Client, username as string) {
  * @return {list of Project} the projects
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func groupProjects(c as Client, group as string, includeSubgroups as bool) {
+export func groupProjects(
+    c as Client,
+    group as string,
+    includeSubgroups as bool) as list of Project {
     def path as string init groupPath($group) + "/projects?include_subgroups=false";
     if ($includeSubgroups) {
         $path = groupPath($group) + "/projects?include_subgroups=true";
@@ -1659,7 +1667,7 @@ export func groupProjects(c as Client, group as string, includeSubgroups as bool
  * @return {list of Project} the projects
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func myProjects(c as Client) {
+export func myProjects(c as Client) as list of Project {
     return projectsAt($c, "/projects?membership=true");
 }
 
@@ -1672,7 +1680,7 @@ export func myProjects(c as Client) {
  * @throws {GitlabError} kind `"gitlab"` on an empty query, or as `getAll`
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func searchProjects(c as Client, query as string) {
+export func searchProjects(c as Client, query as string) as list of Project {
     if (strings.trim($query) == "") {
         fail("a search needs a query");
     }
@@ -1693,7 +1701,11 @@ export func searchProjects(c as Client, query as string) {
  *   `getAll`
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func search(c as Client, project as string, scope as string, query as string) {
+export func search(
+    c as Client,
+    project as string,
+    scope as string,
+    query as string) as list of json.Value {
     if (strings.trim($query) == "") {
         fail("a search needs a query");
     }
@@ -1757,7 +1769,7 @@ export func createProject(
     namespace as string,
     name as string,
     description as string,
-    visibility as string) {
+    visibility as string) as Project {
     if (not regex.matches(NAME_PATTERN, $name)) {
         fail("a project name is letters, digits, _, . and -, got " + shown($name));
     }
@@ -1783,7 +1795,7 @@ export func createProject(
  * @param project {string} the id or full path
  * @throws {GitlabError} kind `"gitlab"` when the token may not, or as `call`
  */
-export func deleteProject(c as Client, project as string) {
+export func deleteProject(c as Client, project as string) as null {
     call($c, "DELETE", projectPath($project), "");
 }
 
@@ -1797,7 +1809,11 @@ export func deleteProject(c as Client, project as string) {
  * @return {Project} the project
  * @throws {GitlabError} kind `"gitlab"` when both are "", or as `call`
  */
-export func editProject(c as Client, project as string, name as string, description as string) {
+export func editProject(
+    c as Client,
+    project as string,
+    name as string,
+    description as string) as Project {
     if ($name == "" and $description == "") {
         fail("an edit changes the name or the description");
     }
@@ -1814,7 +1830,7 @@ export func editProject(c as Client, project as string, name as string, descript
  * @return {Project} the project
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func setArchived(c as Client, project as string, archived as bool) {
+export func setArchived(c as Client, project as string, archived as bool) as Project {
     def action as string init "/unarchive";
     if ($archived) {
         $action = "/archive";
@@ -1831,7 +1847,7 @@ export func setArchived(c as Client, project as string, archived as bool) {
  * @return {Project} the project
  * @throws {GitlabError} kind `"gitlab"` on an empty name, or as `call`
  */
-export func setDefaultBranch(c as Client, project as string, branch as string) {
+export func setDefaultBranch(c as Client, project as string, branch as string) as Project {
     encoded($branch, "branch");
     def doc as string init bodyOf({"default_branch": $branch}, {});
     return projectFrom(call($c, "PUT", projectPath($project), $doc));
@@ -1849,7 +1865,11 @@ export func setDefaultBranch(c as Client, project as string, branch as string) {
  * @return {Project} the fork
  * @throws {GitlabError} kind `"gitlab"` on a bad name, or as `call`
  */
-export func forkProject(c as Client, project as string, namespace as string, name as string) {
+export func forkProject(
+    c as Client,
+    project as string,
+    namespace as string,
+    name as string) as Project {
     if ($namespace != "" and not isNamePath($namespace, 1)) {
         fail("a namespace is a path such as group/sub, got " + shown($namespace));
     }
@@ -1868,7 +1888,7 @@ export func forkProject(c as Client, project as string, namespace as string, nam
  * @return {list of Project} the forks
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func forks(c as Client, project as string) {
+export func forks(c as Client, project as string) as list of Project {
     return projectsAt($c, projectPath($project) + "/forks");
 }
 
@@ -1915,7 +1935,7 @@ func groupsAt(c as Client, path as string) {
  * @throws {GitlabError} kind `"gitlab"` when it does not exist (HTTP 404), or as
  *   `call`
  */
-export func group(c as Client, group as string) {
+export func group(c as Client, group as string) as Group {
     return groupFrom(call($c, "GET", groupPath($group) + "?with_projects=false", ""));
 }
 
@@ -1927,7 +1947,7 @@ export func group(c as Client, group as string) {
  * @return {list of Group} the subgroups
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func subgroups(c as Client, group as string) {
+export func subgroups(c as Client, group as string) as list of Group {
     return groupsAt($c, groupPath($group) + "/subgroups");
 }
 
@@ -1938,7 +1958,7 @@ export func subgroups(c as Client, group as string) {
  * @return {list of Group} the groups
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func myGroups(c as Client) {
+export func myGroups(c as Client) as list of Group {
     return groupsAt($c, "/groups?min_access_level=" + convert.toString(ACCESS_GUEST));
 }
 
@@ -1966,7 +1986,7 @@ func memberFrom(d as json.Value) {
  * @return {list of Member} the members
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func members(c as Client, project as string) {
+export func members(c as Client, project as string) as list of Member {
     def out as list of Member init [];
     for (def d in getAll($c, projectPath($project) + "/members")) {
         $out[] = memberFrom($d);
@@ -1985,7 +2005,11 @@ export func members(c as Client, project as string) {
  * @throws {GitlabError} kind `"gitlab"` on another level, an unknown user, or as
  *   `call`
  */
-export func addMember(c as Client, project as string, username as string, accessLevel as int) {
+export func addMember(
+    c as Client,
+    project as string,
+    username as string,
+    accessLevel as int) as Member {
     if (not lists.contains([10, 15, 20, 30, 40, 50], $accessLevel)) {
         fail("an access level is 10, 15, 20, 30, 40 or 50, got " + convert.toString($accessLevel));
     }
@@ -2013,7 +2037,7 @@ export func addMember(c as Client, project as string, username as string, access
  * @param username {string} the user
  * @throws {GitlabError} kind `"gitlab"` on an unknown user, or as `call`
  */
-export func removeMember(c as Client, project as string, username as string) {
+export func removeMember(c as Client, project as string, username as string) as null {
     def id as int init user($c, $username).id;
     call($c, "DELETE", projectPath($project) + "/members/" + convert.toString($id), "");
 }
@@ -2047,7 +2071,7 @@ func hookFrom(d as json.Value) {
  * @return {list of Hook} the hooks
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func hooks(c as Client, project as string) {
+export func hooks(c as Client, project as string) as list of Hook {
     def out as list of Hook init [];
     for (def d in getAll($c, projectPath($project) + "/hooks")) {
         $out[] = hookFrom($d);
@@ -2074,7 +2098,7 @@ export func createHook(
     project as string,
     url as string,
     secret as string,
-    events as list of string) {
+    events as list of string) as Hook {
     if (not regex.matches('^https?://[^\s]+$', $url)) {
         fail("a hook URL is http:// or https://, got " + shown($url));
     }
@@ -2104,7 +2128,7 @@ export func createHook(
  * @param id {int} the hook id
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteHook(c as Client, project as string, id as int) {
+export func deleteHook(c as Client, project as string, id as int) as null {
     call($c, "DELETE", projectPath($project) + "/hooks/" + idText($id, "a hook id"), "");
 }
 
@@ -2222,7 +2246,7 @@ func issuePath(project as string, iid as int) {
  * @throws {GitlabError} kind `"gitlab"` as `getAll`; HTTP 403 or 404 when the
  *   project has issues turned off
  */
-export func issues(c as Client, project as string, state as string) {
+export func issues(c as Client, project as string, state as string) as list of Issue {
     def out as list of Issue init [];
     def path as string init projectPath($project) + "/issues?state=" +
         checkState($state, ["opened", "closed", "all"]);
@@ -2242,7 +2266,7 @@ export func issues(c as Client, project as string, state as string) {
  * @throws {GitlabError} kind `"gitlab"` when it does not exist (HTTP 404), or as
  *   `call`
  */
-export func issue(c as Client, project as string, iid as int) {
+export func issue(c as Client, project as string, iid as int) as Issue {
     return issueFrom(call($c, "GET", issuePath($project, $iid), ""));
 }
 
@@ -2256,7 +2280,11 @@ export func issue(c as Client, project as string, iid as int) {
  * @return {Issue} the new issue
  * @throws {GitlabError} kind `"gitlab"` on an empty title, or as `call`
  */
-export func createIssue(c as Client, project as string, title as string, description as string) {
+export func createIssue(
+    c as Client,
+    project as string,
+    title as string,
+    description as string) as Issue {
     if (strings.trim($title) == "") {
         fail("an issue needs a title");
     }
@@ -2280,7 +2308,7 @@ export func editIssue(
     project as string,
     iid as int,
     title as string,
-    description as string) {
+    description as string) as Issue {
     if ($title == "" and $description == "") {
         fail("an edit changes the title or the text");
     }
@@ -2297,7 +2325,7 @@ export func editIssue(
  * @return {Issue} the closed issue
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func closeIssue(c as Client, project as string, iid as int) {
+export func closeIssue(c as Client, project as string, iid as int) as Issue {
     def doc as string init bodyOf({"state_event": "close"}, {});
     return issueFrom(call($c, "PUT", issuePath($project, $iid), $doc));
 }
@@ -2311,7 +2339,7 @@ export func closeIssue(c as Client, project as string, iid as int) {
  * @return {Issue} the reopened issue
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func reopenIssue(c as Client, project as string, iid as int) {
+export func reopenIssue(c as Client, project as string, iid as int) as Issue {
     def doc as string init bodyOf({"state_event": "reopen"}, {});
     return issueFrom(call($c, "PUT", issuePath($project, $iid), $doc));
 }
@@ -2326,7 +2354,11 @@ export func reopenIssue(c as Client, project as string, iid as int) {
  * @return {Issue} the issue
  * @throws {GitlabError} kind `"gitlab"` on an unknown user, or as `call`
  */
-export func setAssignees(c as Client, project as string, iid as int, names as list of string) {
+export func setAssignees(
+    c as Client,
+    project as string,
+    iid as int,
+    names as list of string) as Issue {
     def doc as json.Value init json.set(json.map(), "/assignee_ids", userIds($c, $names));
     return issueFrom(call($c, "PUT", issuePath($project, $iid), json.encode($doc)));
 }
@@ -2341,7 +2373,7 @@ export func setAssignees(c as Client, project as string, iid as int, names as li
  * @return {Issue} the issue
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func setMilestone(c as Client, project as string, iid as int, milestoneId as int) {
+export func setMilestone(c as Client, project as string, iid as int, milestoneId as int) as Issue {
     if ($milestoneId < 0) {
         fail("a milestone id is 0 (none) or more, got " + convert.toString($milestoneId));
     }
@@ -2375,7 +2407,11 @@ func labelList(names as list of string) {
  * @throws {GitlabError} kind `"gitlab"` on an empty name or one with a comma, or
  *   as `call`
  */
-export func setIssueLabels(c as Client, project as string, iid as int, names as list of string) {
+export func setIssueLabels(
+    c as Client,
+    project as string,
+    iid as int,
+    names as list of string) as Issue {
     def doc as json.Value init json.set(json.map(), "/labels", labelList($names));
     return issueFrom(call($c, "PUT", issuePath($project, $iid), json.encode($doc)));
 }
@@ -2391,7 +2427,11 @@ export func setIssueLabels(c as Client, project as string, iid as int, names as 
  * @throws {GitlabError} kind `"gitlab"` on no, an empty or a comma name, or as
  *   `call`
  */
-export func addIssueLabels(c as Client, project as string, iid as int, names as list of string) {
+export func addIssueLabels(
+    c as Client,
+    project as string,
+    iid as int,
+    names as list of string) as Issue {
     if (len($names) == 0) {
         fail("adding labels names at least one");
     }
@@ -2409,7 +2449,7 @@ export func addIssueLabels(c as Client, project as string, iid as int, names as 
  * @return {Issue} the issue
  * @throws {GitlabError} kind `"gitlab"` on an empty name, or as `call`
  */
-export func removeIssueLabel(c as Client, project as string, iid as int, name as string) {
+export func removeIssueLabel(c as Client, project as string, iid as int, name as string) as Issue {
     def doc as string init bodyOf({"remove_labels": labelList([$name])}, {});
     return issueFrom(call($c, "PUT", issuePath($project, $iid), $doc));
 }
@@ -2470,7 +2510,7 @@ func addNoteAt(c as Client, path as string, body as string) {
  * @return {list of Note} the notes
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func notes(c as Client, project as string, iid as int) {
+export func notes(c as Client, project as string, iid as int) as list of Note {
     return notesAt($c, issuePath($project, $iid));
 }
 
@@ -2484,7 +2524,7 @@ export func notes(c as Client, project as string, iid as int) {
  * @return {Note} the new note
  * @throws {GitlabError} kind `"gitlab"` on an empty text, or as `call`
  */
-export func addNote(c as Client, project as string, iid as int, body as string) {
+export func addNote(c as Client, project as string, iid as int, body as string) as Note {
     return addNoteAt($c, issuePath($project, $iid), $body);
 }
 
@@ -2499,7 +2539,12 @@ export func addNote(c as Client, project as string, iid as int, body as string) 
  * @return {Note} the note
  * @throws {GitlabError} kind `"gitlab"` on an empty text, or as `call`
  */
-export func editNote(c as Client, project as string, iid as int, noteId as int, body as string) {
+export func editNote(
+    c as Client,
+    project as string,
+    iid as int,
+    noteId as int,
+    body as string) as Note {
     if (strings.trim($body) == "") {
         fail("a note needs a text");
     }
@@ -2516,7 +2561,7 @@ export func editNote(c as Client, project as string, iid as int, noteId as int, 
  * @param noteId {int} the note id
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteNote(c as Client, project as string, iid as int, noteId as int) {
+export func deleteNote(c as Client, project as string, iid as int, noteId as int) as null {
     call($c, "DELETE", issuePath($project, $iid) + "/notes/" + idText($noteId, "a note id"), "");
 }
 
@@ -2543,7 +2588,7 @@ func labelFrom(d as json.Value) {
  * @return {list of Label} the labels
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func labels(c as Client, project as string) {
+export func labels(c as Client, project as string) as list of Label {
     def out as list of Label init [];
     for (def d in getAll($c, projectPath($project) + "/labels")) {
         $out[] = labelFrom($d);
@@ -2568,7 +2613,7 @@ export func createLabel(
     project as string,
     name as string,
     color as string,
-    description as string) {
+    description as string) as Label {
     labelList([$name]);
     if (not regex.matches('^#[0-9A-Fa-f]{6}$', $color)) {
         fail("a label colour is #rrggbb, got " + shown($color));
@@ -2587,7 +2632,7 @@ export func createLabel(
  * @param id {int} the label id
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteLabel(c as Client, project as string, id as int) {
+export func deleteLabel(c as Client, project as string, id as int) as null {
     call($c, "DELETE", projectPath($project) + "/labels/" + idText($id, "a label id"), "");
 }
 
@@ -2619,7 +2664,7 @@ func milestoneFrom(d as json.Value) {
  * @return {list of Milestone} the milestones
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func milestones(c as Client, project as string, state as string) {
+export func milestones(c as Client, project as string, state as string) as list of Milestone {
     def path as string init projectPath($project) + "/milestones";
     if (checkState($state, ["active", "closed", "all"]) != "all") {
         $path = $path + "?state=" + $state;
@@ -2648,7 +2693,7 @@ export func createMilestone(
     project as string,
     title as string,
     description as string,
-    dueDate as string) {
+    dueDate as string) as Milestone {
     if (strings.trim($title) == "") {
         fail("a milestone needs a title");
     }
@@ -2675,7 +2720,11 @@ export func createMilestone(
  * @return {Milestone} the milestone
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func setMilestoneClosed(c as Client, project as string, id as int, closed as bool) {
+export func setMilestoneClosed(
+    c as Client,
+    project as string,
+    id as int,
+    closed as bool) as Milestone {
     def event as string init "activate";
     if ($closed) {
         $event = "close";
@@ -2692,7 +2741,7 @@ export func setMilestoneClosed(c as Client, project as string, id as int, closed
  * @param id {int} the milestone id
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteMilestone(c as Client, project as string, id as int) {
+export func deleteMilestone(c as Client, project as string, id as int) as null {
     call($c, "DELETE", projectPath($project) + "/milestones/" + idText($id, "a milestone id"), "");
 }
 
@@ -2748,7 +2797,7 @@ func mergeRequestPath(project as string, iid as int) {
  * @return {list of MergeRequest} the merge requests
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func mergeRequests(c as Client, project as string, state as string) {
+export func mergeRequests(c as Client, project as string, state as string) as list of MergeRequest {
     def path as string init projectPath($project) + "/merge_requests?state=" +
         checkState($state, ["opened", "closed", "locked", "merged", "all"]);
     def out as list of MergeRequest init [];
@@ -2768,7 +2817,7 @@ export func mergeRequests(c as Client, project as string, state as string) {
  * @throws {GitlabError} kind `"gitlab"` when it does not exist (HTTP 404), or as
  *   `call`
  */
-export func mergeRequest(c as Client, project as string, iid as int) {
+export func mergeRequest(c as Client, project as string, iid as int) as MergeRequest {
     return mergeRequestFrom(call($c, "GET", mergeRequestPath($project, $iid), ""));
 }
 
@@ -2791,7 +2840,7 @@ export func createMergeRequest(
     sourceBranch as string,
     targetBranch as string,
     title as string,
-    description as string) {
+    description as string) as MergeRequest {
     if (strings.trim($title) == "") {
         fail("a merge request needs a title");
     }
@@ -2824,7 +2873,7 @@ export func editMergeRequest(
     project as string,
     iid as int,
     title as string,
-    description as string) {
+    description as string) as MergeRequest {
     if ($title == "" and $description == "") {
         fail("an edit changes the title or the text");
     }
@@ -2841,7 +2890,7 @@ export func editMergeRequest(
  * @return {MergeRequest} the merge request
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func closeMergeRequest(c as Client, project as string, iid as int) {
+export func closeMergeRequest(c as Client, project as string, iid as int) as MergeRequest {
     def doc as string init bodyOf({"state_event": "close"}, {});
     return mergeRequestFrom(call($c, "PUT", mergeRequestPath($project, $iid), $doc));
 }
@@ -2855,7 +2904,7 @@ export func closeMergeRequest(c as Client, project as string, iid as int) {
  * @return {MergeRequest} the merge request
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func reopenMergeRequest(c as Client, project as string, iid as int) {
+export func reopenMergeRequest(c as Client, project as string, iid as int) as MergeRequest {
     def doc as string init bodyOf({"state_event": "reopen"}, {});
     return mergeRequestFrom(call($c, "PUT", mergeRequestPath($project, $iid), $doc));
 }
@@ -2881,7 +2930,7 @@ export func mergeMergeRequest(
     iid as int,
     sha as string,
     squash as bool,
-    removeSourceBranch as bool) {
+    removeSourceBranch as bool) as MergeRequest {
     if ($sha != "" and not regex.matches('^[0-9a-f]{7,64}$', $sha)) {
         fail("a commit SHA is hexadecimal, got " + shown($sha));
     }
@@ -2901,7 +2950,11 @@ export func mergeMergeRequest(
  * @return {MergeRequest} the merge request
  * @throws {GitlabError} kind `"gitlab"` on an unknown user, or as `call`
  */
-export func setReviewers(c as Client, project as string, iid as int, names as list of string) {
+export func setReviewers(
+    c as Client,
+    project as string,
+    iid as int,
+    names as list of string) as MergeRequest {
     def doc as json.Value init json.set(json.map(), "/reviewer_ids", userIds($c, $names));
     return mergeRequestFrom(call($c, "PUT", mergeRequestPath($project, $iid), json.encode($doc)));
 }
@@ -2930,7 +2983,7 @@ func approvalsFrom(d as json.Value) {
  * @return {Approvals} the state
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func approvals(c as Client, project as string, iid as int) {
+export func approvals(c as Client, project as string, iid as int) as Approvals {
     return approvalsFrom(call($c, "GET", mergeRequestPath($project, $iid) + "/approvals", ""));
 }
 
@@ -2945,7 +2998,11 @@ export func approvals(c as Client, project as string, iid as int) {
  * @throws {GitlabError} kind `"gitlab"`: HTTP 401 when the account may not
  *   approve or already did, 409 when the head moved past `sha`, or as `call`
  */
-export func approveMergeRequest(c as Client, project as string, iid as int, sha as string) {
+export func approveMergeRequest(
+    c as Client,
+    project as string,
+    iid as int,
+    sha as string) as Approvals {
     if ($sha != "" and not regex.matches('^[0-9a-f]{7,64}$', $sha)) {
         fail("a commit SHA is hexadecimal, got " + shown($sha));
     }
@@ -2962,7 +3019,7 @@ export func approveMergeRequest(c as Client, project as string, iid as int, sha 
  * @throws {GitlabError} kind `"gitlab"` when it had not approved (HTTP 404), or
  *   as `call`
  */
-export func unapproveMergeRequest(c as Client, project as string, iid as int) {
+export func unapproveMergeRequest(c as Client, project as string, iid as int) as null {
     call($c, "POST", mergeRequestPath($project, $iid) + "/unapprove", "");
 }
 
@@ -2975,7 +3032,7 @@ export func unapproveMergeRequest(c as Client, project as string, iid as int) {
  * @return {list of ChangedFile} the files
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func mergeRequestChanges(c as Client, project as string, iid as int) {
+export func mergeRequestChanges(c as Client, project as string, iid as int) as list of ChangedFile {
     def out as list of ChangedFile init [];
     for (def d in getAll($c, mergeRequestPath($project, $iid) + "/diffs")) {
         $out[] = ChangedFile{
@@ -2999,7 +3056,7 @@ export func mergeRequestChanges(c as Client, project as string, iid as int) {
  * @return {list of Commit} the commits
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func mergeRequestCommits(c as Client, project as string, iid as int) {
+export func mergeRequestCommits(c as Client, project as string, iid as int) as list of Commit {
     def out as list of Commit init [];
     for (def d in getAll($c, mergeRequestPath($project, $iid) + "/commits")) {
         $out[] = commitFrom($d);
@@ -3016,7 +3073,7 @@ export func mergeRequestCommits(c as Client, project as string, iid as int) {
  * @return {list of Note} the notes
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func mergeRequestNotes(c as Client, project as string, iid as int) {
+export func mergeRequestNotes(c as Client, project as string, iid as int) as list of Note {
     return notesAt($c, mergeRequestPath($project, $iid));
 }
 
@@ -3030,7 +3087,11 @@ export func mergeRequestNotes(c as Client, project as string, iid as int) {
  * @return {Note} the new note
  * @throws {GitlabError} kind `"gitlab"` on an empty text, or as `call`
  */
-export func addMergeRequestNote(c as Client, project as string, iid as int, body as string) {
+export func addMergeRequestNote(
+    c as Client,
+    project as string,
+    iid as int,
+    body as string) as Note {
     return addNoteAt($c, mergeRequestPath($project, $iid), $body);
 }
 
@@ -3097,7 +3158,7 @@ func releasePath(project as string, tag as string) {
  * @return {list of Release} the releases
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func releases(c as Client, project as string) {
+export func releases(c as Client, project as string) as list of Release {
     def out as list of Release init [];
     for (def d in getAll($c, projectPath($project) + "/releases")) {
         $out[] = releaseFrom($d);
@@ -3115,7 +3176,7 @@ export func releases(c as Client, project as string) {
  * @throws {GitlabError} kind `"gitlab"` when there is none (HTTP 404), or as
  *   `call`
  */
-export func release(c as Client, project as string, tag as string) {
+export func release(c as Client, project as string, tag as string) as Release {
     return releaseFrom(call($c, "GET", releasePath($project, $tag), ""));
 }
 
@@ -3128,7 +3189,7 @@ export func release(c as Client, project as string, tag as string) {
  * @throws {GitlabError} kind `"gitlab"` when there is none (HTTP 404), or as
  *   `call`
  */
-export func latestRelease(c as Client, project as string) {
+export func latestRelease(c as Client, project as string) as Release {
     return releaseFrom(call($c, "GET", projectPath($project) + "/releases/permalink/latest", ""));
 }
 
@@ -3151,7 +3212,7 @@ export func createRelease(
     tag as string,
     ref as string,
     name as string,
-    description as string) {
+    description as string) as Release {
     encoded($tag, "tag");
     def doc as string init bodyOf(
         {
@@ -3180,7 +3241,7 @@ export func editRelease(
     project as string,
     tag as string,
     name as string,
-    description as string) {
+    description as string) as Release {
     if ($name == "" and $description == "") {
         fail("an edit changes the title or the notes");
     }
@@ -3196,7 +3257,7 @@ export func editRelease(
  * @param tag {string} the release's tag
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteRelease(c as Client, project as string, tag as string) {
+export func deleteRelease(c as Client, project as string, tag as string) as null {
     call($c, "DELETE", releasePath($project, $tag), "");
 }
 
@@ -3222,7 +3283,7 @@ export func addReleaseLink(
     tag as string,
     name as string,
     url as string,
-    linkType as string) {
+    linkType as string) as ReleaseLink {
     if (strings.trim($name) == "") {
         fail("a release link needs a name");
     }
@@ -3245,7 +3306,11 @@ export func addReleaseLink(
  * @param linkId {int} the link id
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func deleteReleaseLink(c as Client, project as string, tag as string, linkId as int) {
+export func deleteReleaseLink(
+    c as Client,
+    project as string,
+    tag as string,
+    linkId as int) as null {
     def path as string init releasePath($project, $tag) + "/assets/links/" +
         idText($linkId, "a link id");
     call($c, "DELETE", $path, "");
@@ -3295,7 +3360,7 @@ export func uploadPackageFile(
     packageName as string,
     version as string,
     fileName as string,
-    data as bytes) {
+    data as bytes) as string {
     def tail as string init "/packages/generic/" +
         checkPackagePart($packageName, "._+-", "package name") + "/" +
         checkPackagePart($version, "._+-", "package version") + "/" +
@@ -3348,7 +3413,7 @@ export func uploadAsset(
     tag as string,
     packageName as string,
     fileName as string,
-    data as bytes) {
+    data as bytes) as ReleaseLink {
     encoded($tag, "tag");
     def url as string init uploadPackageFile($c, $project, $packageName, $tag, $fileName, $data);
     return addReleaseLink($c, $project, $tag, $fileName, $url, "package");
@@ -3453,7 +3518,7 @@ func fetchBytes(c as Client, url as string, maxBytes as int) {
  * @throws {net.NetError} kind `"net"` when the network fails
  * @throws {Error} kind `"limit"` for a file over `maxBytes`
  */
-export func downloadAsset(c as Client, link as ReleaseLink, maxBytes as int) {
+export func downloadAsset(c as Client, link as ReleaseLink, maxBytes as int) as bytes {
     if (not strings.startsWith($link.url, $c.url + "/")) {
         fail("the link " + shown($link.name) + " is not on " + $c.url + ": " + shown($link.url));
     }
@@ -3499,7 +3564,7 @@ func tagFrom(d as json.Value) {
  * @return {list of Branch} the branches
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func branches(c as Client, project as string) {
+export func branches(c as Client, project as string) as list of Branch {
     def out as list of Branch init [];
     for (def d in getAll($c, projectPath($project) + "/repository/branches")) {
         $out[] = branchFrom($d);
@@ -3518,7 +3583,7 @@ export func branches(c as Client, project as string) {
  * @throws {GitlabError} kind `"gitlab"` on a bad name, when it exists or `from`
  *   does not (HTTP 400), or as `call`
  */
-export func createBranch(c as Client, project as string, name as string, from as string) {
+export func createBranch(c as Client, project as string, name as string, from as string) as Branch {
     encoded($name, "branch");
     encoded($from, "ref");
     def doc as string init bodyOf({"branch": $name, "ref": $from}, {});
@@ -3534,7 +3599,7 @@ export func createBranch(c as Client, project as string, name as string, from as
  * @throws {GitlabError} kind `"gitlab"` when it is protected or the default
  *   branch, or as `call`
  */
-export func deleteBranch(c as Client, project as string, name as string) {
+export func deleteBranch(c as Client, project as string, name as string) as null {
     def path as string init projectPath($project) + "/repository/branches/" +
         encoded($name, "branch");
     call($c, "DELETE", $path, "");
@@ -3548,7 +3613,7 @@ export func deleteBranch(c as Client, project as string, name as string) {
  * @return {list of Tag} the tags
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func tags(c as Client, project as string) {
+export func tags(c as Client, project as string) as list of Tag {
     def out as list of Tag init [];
     for (def d in getAll($c, projectPath($project) + "/repository/tags")) {
         $out[] = tagFrom($d);
@@ -3573,7 +3638,7 @@ export func createTag(
     project as string,
     name as string,
     target as string,
-    message as string) {
+    message as string) as Tag {
     encoded($name, "tag");
     encoded($target, "ref");
     def doc as string init bodyOf({"tag_name": $name, "ref": $target, "message": $message}, {});
@@ -3588,7 +3653,7 @@ export func createTag(
  * @param name {string} the tag
  * @throws {GitlabError} kind `"gitlab"` when it is protected, or as `call`
  */
-export func deleteTag(c as Client, project as string, name as string) {
+export func deleteTag(c as Client, project as string, name as string) as null {
     call($c, "DELETE", projectPath($project) + "/repository/tags/" + encoded($name, "tag"), "");
 }
 
@@ -3612,7 +3677,7 @@ export func readFile(
     project as string,
     path as string,
     ref as string,
-    maxBytes as int) {
+    maxBytes as int) as bytes {
     def url as string init $c.url + "/api/v4" + projectPath($project) + "/repository/files/" +
         encoded($path, "file path") +
         "/raw?lfs=true";
@@ -3708,7 +3773,7 @@ export func writeFile(
     path as string,
     data as bytes,
     message as string,
-    branch as string) {
+    branch as string) as string {
     if (strings.trim($message) == "") {
         fail("a commit needs a message");
     }
@@ -3746,7 +3811,7 @@ export func deleteFile(
     project as string,
     path as string,
     message as string,
-    branch as string) {
+    branch as string) as string {
     if (strings.trim($message) == "") {
         fail("a commit needs a message");
     }
@@ -3801,7 +3866,11 @@ func treeOf(c as Client, project as string, path as string, ref as string, recur
  * @throws {GitlabError} kind `"gitlab"` when it does not exist (HTTP 404), or as
  *   `getAll`
  */
-export func listDirectory(c as Client, project as string, path as string, ref as string) {
+export func listDirectory(
+    c as Client,
+    project as string,
+    path as string,
+    ref as string) as list of Entry {
     return treeOf($c, $project, $path, $ref, false);
 }
 
@@ -3817,7 +3886,11 @@ export func listDirectory(c as Client, project as string, path as string, ref as
  *   `getAll`
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func listTree(c as Client, project as string, path as string, ref as string) {
+export func listTree(
+    c as Client,
+    project as string,
+    path as string,
+    ref as string) as list of Entry {
     return treeOf($c, $project, $path, $ref, true);
 }
 
@@ -3852,7 +3925,11 @@ func commitFrom(d as json.Value) {
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func commits(c as Client, project as string, ref as string, path as string) {
+export func commits(
+    c as Client,
+    project as string,
+    ref as string,
+    path as string) as list of Commit {
     def url as string init projectPath($project) + "/repository/commits?with_stats=false";
     if ($ref != "") {
         $url = $url + "&ref_name=" + encoded($ref, "ref");
@@ -3877,7 +3954,7 @@ export func commits(c as Client, project as string, ref as string, path as strin
  * @throws {GitlabError} kind `"gitlab"` when there is none (HTTP 404), or as
  *   `call`
  */
-export func commit(c as Client, project as string, sha as string) {
+export func commit(c as Client, project as string, sha as string) as Commit {
     def path as string init projectPath($project) + "/repository/commits/" +
         encoded($sha, "commit") +
         "?stats=false";
@@ -3941,7 +4018,7 @@ export func setCommitStatus(
     state as string,
     name as string,
     description as string,
-    targetUrl as string) {
+    targetUrl as string) as CommitStatus {
     if (not lists.contains(STATUS_STATES, $state)) {
         fail("a commit status is one of " + strings.join(STATUS_STATES, ", ") + ", got " +
             shown($state));
@@ -3968,7 +4045,7 @@ export func setCommitStatus(
  * @return {list of CommitStatus} the statuses
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func commitStatuses(c as Client, project as string, sha as string) {
+export func commitStatuses(c as Client, project as string, sha as string) as list of CommitStatus {
     def path as string init projectPath($project) + "/repository/commits/" + checkSha($sha) +
         "/statuses?all=true";
     def out as list of CommitStatus init [];
@@ -4019,7 +4096,7 @@ func statusRank(state as string) {
  * @return {CombinedStatus} the combined status
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func combinedStatus(c as Client, project as string, sha as string) {
+export func combinedStatus(c as Client, project as string, sha as string) as CombinedStatus {
     def path as string init projectPath($project) + "/repository/commits/" + checkSha($sha) +
         "/statuses";
     def out as list of CommitStatus init [];
@@ -4075,7 +4152,7 @@ func pipelinePath(project as string, id as int) {
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  * @throws {Error} kind `"limit"` past `MAX_PAGES` pages
  */
-export func pipelines(c as Client, project as string, ref as string) {
+export func pipelines(c as Client, project as string, ref as string) as list of Pipeline {
     def path as string init projectPath($project) + "/pipelines";
     if ($ref != "") {
         $path = $path + "?ref=" + encoded($ref, "ref");
@@ -4097,7 +4174,7 @@ export func pipelines(c as Client, project as string, ref as string) {
  * @throws {GitlabError} kind `"gitlab"` when there is none (HTTP 404), or as
  *   `call`
  */
-export func pipeline(c as Client, project as string, id as int) {
+export func pipeline(c as Client, project as string, id as int) as Pipeline {
     return pipelineFrom(call($c, "GET", pipelinePath($project, $id), ""));
 }
 
@@ -4111,7 +4188,7 @@ export func pipeline(c as Client, project as string, id as int) {
  * @throws {GitlabError} kind `"gitlab"` when the ref's latest commit has none
  *   (HTTP 403 or 404), or as `call`
  */
-export func latestPipeline(c as Client, project as string, ref as string) {
+export func latestPipeline(c as Client, project as string, ref as string) as Pipeline {
     def path as string init projectPath($project) + "/pipelines/latest";
     if ($ref != "") {
         $path = $path + "?ref=" + encoded($ref, "ref");
@@ -4148,7 +4225,7 @@ export func runPipeline(
     c as Client,
     project as string,
     ref as string,
-    variables as map of string to string) {
+    variables as map of string to string) as Pipeline {
     encoded($ref, "ref");
     def entries as json.Value init json.list();
     for (def name in lists.sort(maps.keys($variables))) {
@@ -4180,7 +4257,7 @@ export func triggerPipeline(
     project as string,
     triggerToken as string,
     ref as string,
-    variables as map of string to string) {
+    variables as map of string to string) as Pipeline {
     checkToken($triggerToken);
     encoded($ref, "ref");
     def vars as json.Value init json.map();
@@ -4202,7 +4279,7 @@ export func triggerPipeline(
  * @return {Pipeline} the pipeline
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func cancelPipeline(c as Client, project as string, id as int) {
+export func cancelPipeline(c as Client, project as string, id as int) as Pipeline {
     return pipelineFrom(call($c, "POST", pipelinePath($project, $id) + "/cancel", ""));
 }
 
@@ -4215,7 +4292,7 @@ export func cancelPipeline(c as Client, project as string, id as int) {
  * @return {Pipeline} the pipeline
  * @throws {GitlabError} kind `"gitlab"` as `call`
  */
-export func retryPipeline(c as Client, project as string, id as int) {
+export func retryPipeline(c as Client, project as string, id as int) as Pipeline {
     return pipelineFrom(call($c, "POST", pipelinePath($project, $id) + "/retry", ""));
 }
 
@@ -4231,7 +4308,7 @@ export func retryPipeline(c as Client, project as string, id as int) {
  *   value by its name; a hidden variable's value is ""
  * @throws {GitlabError} kind `"gitlab"` as `getAll`
  */
-export func variables(c as Client, project as string) {
+export func variables(c as Client, project as string) as map of string to string {
     def out as map of string to string init {};
     for (def d in getAll($c, projectPath($project) + "/variables")) {
         if (field($d, "/environment_scope") == "*") {
@@ -4265,7 +4342,7 @@ export func setVariable(
     project as string,
     name as string,
     value as string,
-    masked as bool) {
+    masked as bool) as null {
     def path as string init projectPath($project) + "/variables";
     def doc as json.Value init objectOf(
         {"key": checkVariable($name), "environment_scope": "*"},
@@ -4293,15 +4370,14 @@ export func setVariable(
  * @throws {GitlabError} kind `"gitlab"` when there is none (HTTP 404), or as
  *   `call`
  */
-export func deleteVariable(c as Client, project as string, name as string) {
+export func deleteVariable(c as Client, project as string, name as string) as null {
     def path as string init projectPath($project) + "/variables/" + checkVariable($name) +
         ALL_ENVIRONMENTS;
     call($c, "DELETE", $path, "");
 }
 
 /**
- * The type of a node, `missing` when the pointer does not resolve. Jennifer
- * 0.25.0's `json.typeOf` throws for a missing member instead.
+ * The type of a node, `missing` when the pointer does not resolve.
  *
  * @param v {json.Value} the document
  * @param ptr {string} the pointer; "" for the root
