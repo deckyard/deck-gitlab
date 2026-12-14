@@ -43,7 +43,7 @@ gitlab.uploadAsset($c, "my-group/app", "v1.2.0", "app", "app.tar.gz", fs.readByt
 
 ## Requirements
 
-Jennifer 0.28.0 or newer, the default `jennifer` binary (not
+Jennifer 0.29.0 or newer, the default `jennifer` binary (not
 `jennifer-tiny`), and the `net` capability.
 
 ## Development
