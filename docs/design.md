@@ -110,8 +110,8 @@ deck error is typed `GitlabError`.
 - **The token never leaves the instance.** The deck follows redirects
   itself and only within the API, and byte downloads send the token to the
   client's origin only. GitLab's tokens travel in `PRIVATE-TOKEN` and
-  `JOB-TOKEN`, which `http.send` once forwarded across origins; that was
-  found while writing this deck and fixed in the interpreter (M28.59).
+  `JOB-TOKEN`, which `http.send` does not forward across origins
+  (M28.59).
 - **Size caps.** `readFile` and `downloadAsset` take a cap, 0 meaning
   64 MiB; past it the call is kind `"limit"`.
 - **Deadlines.** Every request has a timeout, 30 s by default.
@@ -153,9 +153,9 @@ deck error is typed `GitlabError`.
 
 ## Dependencies on the interpreter
 
-- Floor `>=0.28.0` (the calls 0.29.0 removes are replaced by their 0.28.0 forms), for the UTF-8 codecs of `encoding.encode` / `decode`
-  and `strings.replicate`; the default binary and the `net` capability (not
-  `jennifer-tiny`).
+- Floor `>=0.29.0`, for the declared return types of the exported
+  functions (`func f(...) as T`) and `http.sendBytes`; the default binary and
+  the `net` capability (not `jennifer-tiny`).
 - The bundled `http`, `graphql` and `uri` modules; `http.send`'s cross-origin
   header allowlist (`jennifer`'s M28.59).
 - A reached cap as kind `"limit"` (M28.54), error structs accepted by
