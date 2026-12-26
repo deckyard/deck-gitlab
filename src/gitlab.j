@@ -714,6 +714,31 @@ func shown(text as string) {
 }
 
 /**
+ * An address as an error message quotes it: as `shown`, with a user name and
+ * password in front of the host cut out.
+ *
+ * @param address {string} the caller's address
+ * @return {string} the address in double quotes
+ */
+func shownAddress(address as string) {
+    return shown(regex.replace('(?s)^([^/]*//)?.*@', $address, '$1***@'));
+}
+
+/**
+ * A URL as an error message shows it: without its query, which on a storage
+ * link carries a signature.
+ *
+ * @param url {string} the URL
+ * @return {string} the URL up to its `?`
+ */
+func withoutQuery(url as string) {
+    if (strings.contains($url, "?")) {
+        return $url[..strings.indexOf($url, "?")];
+    }
+    return $url;
+}
+
+/**
  * The base URL for a host name or URL. A bare host gets `https://`; a
  * trailing slash and a trailing `/api/v4` are dropped.
  *
@@ -726,7 +751,7 @@ func baseUrl(address as string) {
         fail("the host is empty");
     }
     if (regex.matches('[\s\x00-\x1f\x7f?#@]', $url)) {
-        fail("an address holds no spaces, ?, # or @, got " + shown($address));
+        fail("an address holds no spaces, ?, # or @, got " + shownAddress($address));
     }
     while (strings.endsWith($url, "/")) {
         $url = $url[..len($url) - 1];
@@ -738,7 +763,7 @@ func baseUrl(address as string) {
         $url = "https://" + $url;
     }
     if (not regex.matches('^https?://[^/]+(/[^/]+)*$', $url)) {
-        fail("an address is a host or an http(s) URL, got " + shown($address));
+        fail("an address is a host or an http(s) URL, got " + shownAddress($address));
     }
     return $url;
 }
@@ -3436,7 +3461,8 @@ func resolved(from as string, location as string) {
     if (strings.startsWith($location, "/")) {
         return originOf($from) + $location;
     }
-    fail("GET " + $from + ": a redirect to " + shown($location) + " is not absolute");
+    fail("GET " + withoutQuery($from) + ": a redirect to " + shown(withoutQuery($location)) +
+        " is not absolute");
     return "";
 }
 
@@ -3487,16 +3513,22 @@ func fetchBytes(c as Client, url as string, maxBytes as int) {
             def downgrade as bool init strings.startsWith($current, "https:") and
                 not strings.startsWith($next, "https:");
             if ($downgrade) {
-                fail("GET " + $url + ": refused a redirect from https to " + shown($next));
+                fail("GET " + $url + ": refused a redirect from https to " +
+                    shown(withoutQuery($next)));
             }
             $current = $next;
             $hops = $hops + 1;
             continue;
         }
         if ($r.status < 200 or $r.status >= 300) {
+            def text as string init "";
+            try {
+                $text = encoding.decode("utf-8", $r.body);
+            } catch (e) {
+                $text = "";
+            }
             failStatus(
-                "GET " + $url + ": " +
-                    failureText($r.status, $r.statusText, encoding.decode("utf-8", $r.body)),
+                "GET " + $url + ": " + failureText($r.status, $r.statusText, $text),
                 $r.status);
         }
         return $r.body;
@@ -4405,7 +4437,8 @@ func field(v as json.Value, ptr as string) {
     if ($kind == "string") {
         return json.asString($v, $ptr);
     } elseif ($kind == "int") {
-        return convert.toString(json.asInt($v, $ptr));
+        # json.encode, not asInt: an int may be past 64 bits
+        return json.encode(json.get($v, $ptr));
     } elseif ($kind == "float") {
         return convert.toString(json.asFloat($v, $ptr));
     } elseif ($kind == "bool") {
@@ -4423,13 +4456,22 @@ func field(v as json.Value, ptr as string) {
  * @param v {json.Value} the document
  * @param ptr {string} the pointer
  * @return {int} the number; 0 for absent, `null` or not numeric
+ * @throws {GitlabError} kind `"gitlab"` on a number past 64 bits
  */
 func numberAt(v as json.Value, ptr as string) {
     def kind as string init kindAt($v, $ptr);
     if ($kind == "int") {
-        return json.asInt($v, $ptr);
+        try {
+            return json.asInt($v, $ptr);
+        } catch (e) {
+            fail("the reply's " + shown($ptr) + " is an integer past 64 bits");
+        }
     } elseif ($kind == "float") {
-        return math.trunc(json.asFloat($v, $ptr));
+        try {
+            return math.trunc(json.asFloat($v, $ptr));
+        } catch (e) {
+            fail("the reply's " + shown($ptr) + " is a number past 64 bits");
+        }
     } elseif ($kind == "string") {
         try {
             return convert.toInt(strings.trim(json.asString($v, $ptr)));

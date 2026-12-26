@@ -241,6 +241,16 @@ func testBaseUrl() {
             testing.assertContains(messageOf($e), "an address");
         }
     }
+    # a password in the address stays out of the message
+    for (def bad in ["https://ada:s3c/ret@gitlab.lan", "ada:s3c/ret@gitlab.lan"]) {
+        try {
+            client($bad);
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), "***@");
+            testing.assertFalse(strings.contains($e.message, "s3c/ret"));
+        }
+    }
 }
 
 func testClientSettings() {
@@ -1011,6 +1021,58 @@ func testDownloadsKeepTheToken() {
         testing.assertContains($e.message, "gitlab: GET ");
     }
     finish($g);
+}
+
+# A refusal whose body is not UTF-8 keeps its status and the deck's kind.
+func testARefusalInAnotherEncoding() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of null init spawn {
+        def req as httpd.Request init httpd.accept($srv);
+        httpd.respond($req, 404, encoding.fromText("hex", "6e6f6e20e9"));
+    };
+    try {
+        readFile(client("http://" + httpd.address($srv)), "me/app", "a.txt", "", 0);
+        missed();
+    } catch (e) {
+        testing.assertContains(messageOf($e), "HTTP 404");
+        testing.assertEqual($e.status, 404);
+    }
+    task.wait($t);
+    httpd.shutdown($srv);
+}
+
+# The signature of a storage URL stays out of a redirect's refusal.
+func testARefusedRedirectShowsNoSignature() {
+    def store as Fake init fake([
+        Reply{status: 302, headers: {"Location": "obj?sig=s3cr3t"}, body: ""}
+    ]);
+    def f as Fake init fake([
+        Reply{status: 302, headers: {"Location": $store.url + "/b/o?sig=s3cr3t"}, body: ""}
+    ]);
+    try {
+        readFile(tokenClient($f), "me/app", "a.txt", "", 0);
+        missed();
+    } catch (e) {
+        testing.assertContains(messageOf($e), "is not absolute");
+        testing.assertFalse(strings.contains($e.message, "s3cr3t"));
+    }
+    finish($f);
+    finish($store);
+}
+
+# A number past 64 bits: text as it is, an int refused.
+func testNumbersPastAnInt() {
+    testing.assertEqual(
+        field(json.decode('{"n":18446744073709551615}'), "/n"),
+        "18446744073709551615");
+    for (def past in ['{"n":18446744073709551615}', '{"n":1e300}']) {
+        try {
+            numberAt(json.decode($past), "/n");
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), "past 64 bits");
+        }
+    }
 }
 
 func testFiles() {
