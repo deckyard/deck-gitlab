@@ -668,8 +668,9 @@ func failStatus(message as string, status as int) {
  * Throw the error of a request that got no usable answer. A cancelled task
  * stays as it is; a reached cap, a deadline or a closed connection keeps its
  * kind (`"limit"`, `"timeout"`, `"closed"`) with the request named; anything
- * else is a GitlabError. A `net.NetError` (kind `"net"`) is not an `Error`:
- * callers rethrow it unchanged before calling this.
+ * else is a GitlabError. A `net.NetError` (kind `"net"`) and, since jennifer
+ * 0.31.0, an `http.HttpError` (kind `"http"`) are not an `Error`: callers
+ * handle both before calling this.
  *
  * @param what {string} the request, `<verb> <path>`
  * @param e {Error} the caught error
@@ -1135,6 +1136,17 @@ func exchange(c as Client, method as string, path as string, body as string) {
         } catch (e) {
             if ($e.kind == "net") {
                 throw $e;
+            }
+            # a malformed reply or a refused request: an http.HttpError with
+            # the status, a plain Error without one before jennifer 0.31.0
+            if ($e.kind == "http") {
+                def status as int init 0;
+                try {
+                    $status = $e.status;
+                } catch (absent) {
+                    $status = 0;
+                }
+                failStatus($verb + " " + $path + ": " + plain($e.message, REASON), $status);
             }
             failTransport($verb + " " + $path, $e);
         }
@@ -3396,20 +3408,24 @@ export func uploadPackageFile(
     def path as string init projectPath($project) + $tail;
     def headers as map of string to string init authHeaders($c);
     $headers["Content-Type"] = "application/octet-stream";
-    def r as http.Response;
+    def raw as http.BytesResponse;
     try {
-        $r = textResponse(http.sendBytes(
+        $raw = http.sendBytes(
             "PUT",
             $c.url + "/api/v4" + $path,
             $headers,
             $data,
-            httpOptions(idleMs($c), 0, $c.tls)));
+            httpOptions(idleMs($c), 0, $c.tls));
     } catch (e) {
         if ($e.kind == "net") {
             throw $e;
         }
+        if ($e.kind == "http") {
+            fail("PUT " + $path + ": " + plain($e.message, REASON));
+        }
         failTransport("PUT " + $path, $e);
     }
+    def r as http.Response init textResponse($raw, "PUT " + $path);
     if ($r.status < 200 or $r.status >= 300) {
         failStatus(
             "PUT " + $path + ": " + failureText($r.status, $r.statusText, $r.body),
@@ -3497,6 +3513,9 @@ func fetchBytes(c as Client, url as string, maxBytes as int) {
         } catch (e) {
             if ($e.kind == "net") {
                 throw $e;
+            }
+            if ($e.kind == "http") {
+                fail("GET " + $url + ": " + plain($e.message, REASON));
             }
             failTransport("GET " + $url, $e);
         }
@@ -4516,7 +4535,8 @@ func items(v as json.Value, ptr as string) {
 
 # httpOptions is the http.Options a positional timeout, body cap and TLS
 # setting stand for: a timeout of 0 means no idle timeout, as it did for the
-# positional calls.
+# positional calls. A negative body cap means none, which `http` spells as the
+# largest int.
 func httpOptions(timeoutMs as int, maxBytes as int, tls as net.TLSOptions) {
     def o as http.Options;
     $o.timeoutMs = $timeoutMs;
@@ -4524,21 +4544,22 @@ func httpOptions(timeoutMs as int, maxBytes as int, tls as net.TLSOptions) {
         $o.timeoutMs = math.MAX_INT;
     }
     $o.maxBytes = $maxBytes;
+    if ($maxBytes < 0) {
+        $o.maxBytes = math.MAX_INT;
+    }
     $o.tlsOptions = $tls;
     return $o;
 }
 
 # textResponse is a byte response with its body decoded as UTF-8; a body that is
-# not valid UTF-8 throws kind "http".
-func textResponse(r as http.BytesResponse) {
+# not valid UTF-8 is a GitlabError with the reply's status. `what` is the
+# request, for the message.
+func textResponse(r as http.BytesResponse, what as string) {
     def body as string;
     try {
         $body = encoding.decode("utf-8", $r.body);
     } catch (e) {
-        throw Error{
-            kind: "http",
-            message: "http: response body is not valid UTF-8 (use the byte verbs)"
-        };
+        failStatus($what + ": the reply body is not valid UTF-8", $r.status);
     }
     return http.Response{
         status: $r.status,

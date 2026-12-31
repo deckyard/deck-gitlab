@@ -93,7 +93,10 @@ request in the message), and a cancelled task unchanged. A network failure
 (refused, reset, unreachable, DNS, TLS, a close before any reply) is the
 interpreter's `net.NetError` of kind `"net"`, passed on unchanged so its
 `reason`, `sent` and `replied` fields survive. Other transport failures are
-a `GitlabError` with status 0. A helper that takes a caught
+a `GitlabError`: a malformed reply or a refused request (kind `"http"` in
+`http`) with status 0, a body that is not UTF-8 with the reply's status (0
+before `jennifer` 0.31.0 for the JSON calls, where `http` does not hand it
+over). A helper that takes a caught
 deck error is typed `GitlabError`.
 
 ## Security and limits

@@ -9,7 +9,9 @@
  * `httpd` server on a loopback port that answers with canned GitLab replies
  * and hands back what it received.
  */
+use binary;
 use httpd;
+use net;
 use task;
 use testing;
 
@@ -176,6 +178,38 @@ func bodyJson(s as Seen) {
 func messageOf(e as GitlabError) {
     testing.assertEqual($e.kind, ERROR_KIND);
     return $e.message;
+}
+
+/**
+ * Answer requests with raw bytes, one connection each, so a reply can be one
+ * `httpd` would not send.
+ *
+ * @param srv {net.Listener} the listening socket
+ * @param replies {list of bytes} the replies
+ */
+func rawReplies(srv as net.Listener, replies as list of bytes) {
+    for (def reply in $replies) {
+        def conn as net.Conn init net.accept($srv);
+        net.readBytes($conn, 65536);
+        net.writeBytes($conn, $reply);
+        # Read on until the client closes: closing with a part of the request
+        # unread would reset the connection.
+        net.readAll($conn);
+        net.close($conn);
+    }
+    net.close($srv);
+}
+
+/**
+ * A reply whose body is not UTF-8, as raw bytes.
+ *
+ * @param head {string} the status code and reason
+ * @return {bytes} the reply
+ */
+func latinReply(head as string) {
+    return binary.concat(
+        encoding.encode("utf-8", "HTTP/1.1 " + $head + "\r\nContent-Length: 3\r\n\r\n"),
+        encoding.fromText("hex", "fffefa"));
 }
 
 /**
@@ -1685,4 +1719,73 @@ func testDecoderLimitPassesOn() {
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
     }
+}
+
+# What `http` refuses itself (a malformed reply, a body that is not UTF-8) is
+# the deck's error, from every kind of request.
+func testMalformedRepliesAreTheDecksError() {
+    def garbage as bytes init encoding.encode("utf-8", "NOT-HTTP nonsense\r\n\r\n");
+    def srv as net.Listener init net.listen("127.0.0.1:0");
+    def c as Client init withToken(client("http://" + net.address($srv)), "t0k3n");
+    def t as task of null init spawn {
+        rawReplies(
+            $srv,
+            [
+                $garbage,
+                $garbage,
+                $garbage,
+                latinReply("502 Bad Gateway"),
+                latinReply("502 Bad Gateway")
+            ]);
+    };
+    def link as ReleaseLink;
+    $link.url = $c.url + "/files/a.zip";
+    def data as bytes init encoding.encode("utf-8", "x");
+    def cases as list of list of string init [
+        ["call", "GET /version: "],
+        ["download", "GET http://"],
+        ["upload", "PUT /projects/7/packages/generic/app/1.0/a.zip: "],
+        ["call", "GET /version: "],
+        ["upload", "PUT /projects/7/packages/generic/app/1.0/a.zip: "]
+    ];
+    for (def i in 0..len($cases)) {
+        try {
+            if ($cases[$i][0] == "call") {
+                call($c, "GET", "/version", "");
+            } elseif ($cases[$i][0] == "download") {
+                downloadAsset($c, $link, 0);
+            } else {
+                uploadPackageFile($c, "7", "app", "1.0", "a.zip", $data);
+            }
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), "gitlab: " + $cases[$i][1]);
+            if ($i < 3) {
+                testing.assertEqual($e.status, 0);
+            } else {
+                testing.assertContains($e.message, "not valid UTF-8");
+            }
+            if ($i == 4) {
+                testing.assertEqual($e.status, 502);
+            }
+        }
+    }
+    task.wait($t);
+}
+
+# A negative cap is none, 0 is `http`'s default.
+func testNegativeCapIsNoLimit() {
+    def tls as net.TLSOptions;
+    testing.assertEqual(httpOptions(1, -1, $tls).maxBytes, math.MAX_INT);
+    testing.assertEqual(httpOptions(1, 0, $tls).maxBytes, 0);
+    testing.assertEqual(httpOptions(1, 7, $tls).maxBytes, 7);
+    def f as Fake init fake([ok("content"), ok("content")]);
+    def c as Client init tokenClient($f);
+    def link as ReleaseLink;
+    $link.url = $c.url + "/files/a.txt";
+    testing.assertEqual(encoding.decode("utf-8", downloadAsset($c, $link, -1)), "content");
+    testing.assertEqual(
+        encoding.decode("utf-8", readFile($c, "7", "a.txt", "main", -1)),
+        "content");
+    finish($f);
 }
